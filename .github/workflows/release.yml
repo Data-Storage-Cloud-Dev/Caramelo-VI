@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag do GitHub Release (ex.: v0.9.1-caramelo.1)'
+        description: 'Tag do GitHub Release (ex.: v0.1 ou v0.1.0)'
         required: true
-        default: 'v0.9.1-caramelo.1'
+        default: 'v0.1.0'
         type: string
       prerelease:
         description: 'Marcar como pre-release'
@@ -176,8 +176,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = $env:RELEASE_TAG.Trim()
-          if ($tag -notmatch '^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') {
-            throw "Tag invalida: '$tag'. Use formato SemVer como v0.9.1-caramelo.1."
+          if ($tag -notmatch '^v\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?$') {
+            throw "Tag invalida: '$tag'. Use formato como v0.1 ou v0.1.0."
           }
 
           $assets = @(
