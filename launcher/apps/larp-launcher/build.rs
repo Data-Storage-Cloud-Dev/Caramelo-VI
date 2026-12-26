@@ -40,12 +40,12 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "CompanyName", "Larp More Better\0"
-      VALUE "FileDescription", "LMB Launcher\0"
+      VALUE "CompanyName", "Caramelo-VI\0"
+      VALUE "FileDescription", "Caramelo-VI Launcher\0"
       VALUE "FileVersion", "0.9.1.0\0"
       VALUE "InternalName", "larp-launcher\0"
       VALUE "OriginalFilename", "larp-launcher.exe\0"
-      VALUE "ProductName", "Larp More Better\0"
+      VALUE "ProductName", "Caramelo-VI\0"
       VALUE "ProductVersion", "0.9.1\0"
     END
   END
@@ -162,6 +162,7 @@ fn compile_rc(out_dir: &Path, rc_path: &Path, res_path: &Path) -> Option<PathBuf
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=assets/caramelo.ico");
     // Nothing in the parked supervisor may eagerly import the GUI graphics stack.
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg=delayimp.lib");
@@ -174,7 +175,9 @@ fn main() {
             let rc_path = out_dir.join("lmb-launcher.rc");
             let res_path = out_dir.join("lmb-launcher.res");
             let _ = fs::write(&manifest_path, MANIFEST_XML);
-            let _ = fs::write(&ico_path, generate_ico());
+            let custom_ico = Path::new("assets/caramelo.ico");
+            let ico_bytes = fs::read(custom_ico).unwrap_or_else(|_| generate_ico());
+            let _ = fs::write(&ico_path, ico_bytes);
             let _ = fs::write(&rc_path, RC_SOURCE);
             if let Some(res) = compile_rc(&out_dir, &rc_path, &res_path) {
                 println!("cargo:rustc-link-arg={}", res.display());

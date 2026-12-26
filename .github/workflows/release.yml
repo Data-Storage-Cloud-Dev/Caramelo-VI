@@ -111,8 +111,10 @@ jobs:
           Copy-Item -LiteralPath $launcherExe -Destination (Join-Path $stage 'larp-launcher.exe') -Force
           Copy-Item -LiteralPath $engineExe -Destination (Join-Path $stage 'bin\larp.exe') -Force
 
-          # Place Caramelo-VI presets and verified runtime downloader
+          # Place Caramelo-VI presets, artwork, and verified runtime downloader
           Copy-Item -Path 'packaging\caramelo\presets\*.toml' -Destination (Join-Path $stage 'presets') -Force
+          New-Item -ItemType Directory -Path (Join-Path $stage 'artwork') -Force | Out-Null
+          Copy-Item -Path 'packaging\caramelo\artwork\*' -Destination (Join-Path $stage 'artwork') -Force
           Copy-Item -LiteralPath 'packaging\caramelo\scripts\get-runtimes.ps1' -Destination (Join-Path $stage 'scripts\get-runtimes.ps1') -Force
 
           # Top-level docs and license

@@ -1,4 +1,8 @@
-# Caramelo-VI
+<p align="center">
+  <img src="docs/logo.jpg" alt="Caramelo-VI" width="560">
+</p>
+
+<h1 align="center">Caramelo-VI</h1>
 
 Build personalizada para **Windows 11 x64**, otimizada para **RTX 4060 Ti 16 GB VRAM + AMD Ryzen 5 5600GT (Zen 3) + 32 GB RAM**, baseada em **larp-more-better v0.9.1** (`larp-frontier`) com presets de alta fidelidade e melhorias inspiradas em **VODKA** e **PengVIn**.
 
