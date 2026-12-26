@@ -1,0 +1,236 @@
+name: Build and Publish Caramelo-VI Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag do GitHub Release (ex.: v0.9.1-caramelo.1)'
+        required: true
+        default: 'v0.9.1-caramelo.1'
+        type: string
+      prerelease:
+        description: 'Marcar como pre-release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: caramelo-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-release:
+    name: Build Caramelo-VI (Windows x64 Zen 3 + Launcher)
+    runs-on: windows-2025
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Verify Rust toolchain
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustc --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Validate Caramelo-VI presets
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'caramelo-launcher-target'
+          Push-Location launcher
+          try {
+            cargo test --locked -p larp-settings-core caramelo_shipped_presets_import_cleanly
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+
+      - name: Build engine larp.exe (AMD Zen 3 / Ryzen 5 5600GT Fat-LTO)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:RUSTFLAGS = '-C target-cpu=znver3'
+          $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'caramelo-engine-target'
+          cargo build --profile release-znver3 --locked --target x86_64-pc-windows-msvc -p larp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc\release-znver3\larp.exe'
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+            throw "Engine binary missing at $exe"
+          }
+          Write-Host ('Built engine: ' + $exe + ' (' + (Get-Item -LiteralPath $exe).Length + ' bytes)')
+
+      - name: Build desktop launcher larp-launcher.exe
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
+          $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'caramelo-launcher-target'
+          Push-Location launcher
+          try {
+            cargo build --locked --release --target x86_64-pc-windows-msvc -p larp-launcher
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+          $launcherExe = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc\release\larp-launcher.exe'
+          if (-not (Test-Path -LiteralPath $launcherExe -PathType Leaf)) {
+            throw "Launcher binary missing at $launcherExe"
+          }
+          Write-Host ('Built launcher: ' + $launcherExe + ' (' + (Get-Item -LiteralPath $launcherExe).Length + ' bytes)')
+
+      - name: Package Caramelo-VI-win64-znver3.zip and SHA256SUMS.txt
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $engineExe = Join-Path $env:RUNNER_TEMP 'caramelo-engine-target\x86_64-pc-windows-msvc\release-znver3\larp.exe'
+          $launcherExe = Join-Path $env:RUNNER_TEMP 'caramelo-launcher-target\x86_64-pc-windows-msvc\release\larp-launcher.exe'
+
+          $dist = Join-Path $PWD 'dist'
+          $stage = Join-Path $dist 'Caramelo-VI'
+          if (Test-Path -LiteralPath $dist) { Remove-Item -LiteralPath $dist -Recurse -Force }
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+
+          # Base frontier-launcher scripts, locales, and bin/ layout
+          Copy-Item -Path 'packaging\frontier-launcher\*' -Destination $stage -Recurse -Force
+          New-Item -ItemType Directory -Path (Join-Path $stage 'bin') -Force | Out-Null
+          New-Item -ItemType Directory -Path (Join-Path $stage 'presets') -Force | Out-Null
+          New-Item -ItemType Directory -Path (Join-Path $stage 'scripts') -Force | Out-Null
+
+          # Place compiled binaries
+          Copy-Item -LiteralPath $launcherExe -Destination (Join-Path $stage 'larp-launcher.exe') -Force
+          Copy-Item -LiteralPath $engineExe -Destination (Join-Path $stage 'bin\larp.exe') -Force
+
+          # Place Caramelo-VI presets and verified runtime downloader
+          Copy-Item -Path 'packaging\caramelo\presets\*.toml' -Destination (Join-Path $stage 'presets') -Force
+          Copy-Item -LiteralPath 'packaging\caramelo\scripts\get-runtimes.ps1' -Destination (Join-Path $stage 'scripts\get-runtimes.ps1') -Force
+
+          # Top-level docs and license
+          Copy-Item -LiteralPath 'README.md' -Destination (Join-Path $stage 'README.md') -Force
+          Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $stage 'LICENSE') -Force
+          Copy-Item -LiteralPath 'CREDITS.md' -Destination (Join-Path $stage 'CREDITS.md') -Force
+
+          # Write hosted version manifest so larp-launcher unlocks all v0.9.x settings
+          $versionObj = [ordered]@{
+            version = 'v0.9.1'
+            min_launcher = '0.9.1'
+            config_schema = 1
+            release_api = 'https://api.github.com/repos/Data-Storage-Cloud-Dev/Caramelo-VI/releases/latest'
+            cache_epoch = 'caramelo-v0.9.1'
+          }
+          $versionJson = $versionObj | ConvertTo-Json -Depth 4
+          Set-Content -LiteralPath (Join-Path $stage 'bin\version.json') -Value $versionJson -Encoding ascii
+
+          $buildLines = @(
+            'Caramelo-VI (Windows x64 - AMD Zen 3 / RTX 4060 Ti 16GB)',
+            ('Commit: ' + $env:GITHUB_SHA),
+            ('BuiltUTC: ' + (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')),
+            'EngineProfile: release-znver3 (Fat LTO, -C target-cpu=znver3)',
+            'Launcher: larp-launcher.exe (native Rust D3D12)'
+          )
+          Set-Content -LiteralPath (Join-Path $stage 'BUILD.txt') -Value ($buildLines -join "`r`n") -Encoding utf8
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zipName = 'Caramelo-VI-win64-znver3.zip'
+          $zipPath = Join-Path $dist $zipName
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+
+          $zipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash.ToLowerInvariant()
+          $exeHash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $stage 'bin\larp.exe')).Hash.ToLowerInvariant()
+          $launcherHash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $stage 'larp-launcher.exe')).Hash.ToLowerInvariant()
+          $sumLines = @(
+            ($zipHash + '  ' + $zipName),
+            ($exeHash + '  bin/larp.exe'),
+            ($launcherHash + '  larp-launcher.exe')
+          )
+          Set-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') -Value ($sumLines -join "`n") -Encoding ascii
+          Write-Host ('Packaged ' + $zipPath + ' (' + (Get-Item -LiteralPath $zipPath).Length + ' bytes)')
+
+      - name: Upload release artifacts to workflow run
+        uses: actions/upload-artifact@v4
+        with:
+          name: caramelo-vi-dist
+          path: |
+            dist/Caramelo-VI-win64-znver3.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+          IS_PRERELEASE: ${{ inputs.prerelease || false }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:RELEASE_TAG.Trim()
+          if ($tag -notmatch '^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') {
+            throw "Tag invalida: '$tag'. Use formato SemVer como v0.9.1-caramelo.1."
+          }
+
+          $assets = @(
+            'dist\Caramelo-VI-win64-znver3.zip',
+            'dist\SHA256SUMS.txt'
+          )
+          foreach ($asset in $assets) {
+            if (-not (Test-Path -LiteralPath $asset -PathType Leaf)) {
+              throw "Artefato esperado ausente: $asset"
+            }
+          }
+
+          $sums = (Get-Content -LiteralPath 'dist\SHA256SUMS.txt' -Raw).Trim()
+          $notesLines = @(
+            ('Build automático do **Caramelo-VI** (Windows x64, AMD Zen 3 `-C target-cpu=znver3`, Fat LTO) a partir do commit `' + $env:GITHUB_SHA + '`.'),
+            '',
+            '### Otimizado para',
+            '- Windows 11 x64',
+            '- NVIDIA RTX 4060 Ti 16 GB VRAM (DLSS Model K, Ray Reconstruction, Streamline FG, Beer RR, 16x AF)',
+            '- AMD Ryzen 5 5600GT (Zen 3, 6C/12T, AVX2)',
+            '- 32 GB RAM (mimalloc + Large Pages 2 MB)',
+            '',
+            '### Arquivos incluídos',
+            '- `Caramelo-VI-win64-znver3.zip` — `larp-launcher.exe` + `bin\larp.exe` (`znver3`) + presets `Caramelo-VI RTX 4060 Ti 16GB` / `Max Fidelity` + `scripts\get-runtimes.ps1`',
+            '- `SHA256SUMS.txt` — Hashes SHA-256 desta build',
+            '',
+            '### SHA-256',
+            '```text',
+            $sums,
+            '```'
+          )
+          $notes = $notesLines -join "`n"
+          $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          Set-Content -LiteralPath $notesFile -Value $notes -Encoding utf8
+
+          $ErrorActionPreference = 'Continue'
+          & gh release view $tag *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = 'Stop'
+
+          if ($exists) {
+            & gh release edit $tag --title "Caramelo-VI $tag" --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & gh release upload $tag @assets --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            $createArgs = @(
+              'release', 'create', $tag,
+              '--title', "Caramelo-VI $tag",
+              '--target', $env:GITHUB_SHA,
+              '--notes-file', $notesFile
+            )
+            if ($env:IS_PRERELEASE -eq 'true' -or $tag -match '-') {
+              $createArgs += '--prerelease'
+            }
+            & gh @createArgs @assets
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
